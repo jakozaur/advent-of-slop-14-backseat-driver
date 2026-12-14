@@ -10,37 +10,31 @@ import {
   WebGLRenderer,
   BoxGeometry,
 } from 'three'
-import { actor, block, blockSize, hazards, taxiModel, traffic, type Hazard } from './models'
+import { taxiModel } from './models'
+import { City } from './city'
+import { Encounters } from './encounters'
+import { clamp, smooth, Leg, grid, straight, nextDeck, incidents, type Incident } from './route'
 import { panorama } from './sky'
 
-const lane = 2.15,
-  count = 15,
-  crossing = blockSize * 5
-const height = (z: number) => -0.135 * z + 2.35 * Math.sin(z * 0.039)
-const slope = (z: number) => (height(z + 1) - height(z - 1)) / 2
-const clamp = (v: number) => Math.max(0, Math.min(1, v))
 const stages = ['Sunny', 'Bay fog', 'Drizzle', 'Heavy rain', 'Storm', 'Whiteout']
 const fares = ['Ferry Building', 'North Beach', 'Chinatown', 'Nob Hill', 'The Marina', 'Russian Hill']
-const quips = [
-  '“Five stars for the lungs.”',
-  '“I almost spilled my latte!”',
-  '“Good human.”',
-  '“Did the car see that?”',
-  '“My last taxi was a bike.”',
-  '“You should drive.”',
-]
-
 export class Drive {
   private scene = new Scene()
   private camera = new PerspectiveCamera(55, 1, 0.1, 210)
   private renderer = new WebGLRenderer({ antialias: true, alpha: true })
   private fog = new FogExp2(0xc5e7ee, 0.008)
-  private roads = Array.from({ length: count }, (_, i) => block(i))
-  private actors = hazards.map(actor)
+  private city = new City()
+  private encounters = new Encounters()
   private taxi = taxiModel()
-  private oncoming = traffic()
-  private ahead = 0
-  private reveal = 34
+  private fresh = true
+  private deck = nextDeck(true)
+  private leg = new Leg(0, -grid, 0, this.deck.shift()!, 0)
+  private progress = 0
+  private answered: number | null = null
+  private elapsed = 0
+  private heading = 0
+  private guide = document.querySelector<HTMLElement>('#guide')!
+  private alert = document.querySelector<HTMLElement>('#warning')!
   private lights = [-1, 1].map((s) => {
     const mesh = new Mesh(new BoxGeometry(0.52, 0.144, 0.045), new MeshBasicMaterial({ color: 0xffe6ba }))
     mesh.position.set(0.7 * s, 0.95, 2.25)
@@ -49,7 +43,7 @@ export class Drive {
   private world = document.querySelector<HTMLElement>('#world')!
   private mist = document.querySelector<HTMLElement>('#mist')!
   private rain = document.querySelector<HTMLCanvasElement>('#rain')!
-  private sky = panorama()
+  private sky = [0, 1, 2, 3].map(panorama)
   private danger = document.querySelector<HTMLElement>('#danger')!
   private notice = document.querySelector<HTMLElement>('#notice')!
   private button = document.querySelector<HTMLButtonElement>('#brake')!
@@ -61,15 +55,10 @@ export class Drive {
   private rider = document.querySelector<HTMLElement>('#rider')!
   private speed = 0
   private time = 0
-  private next = 0
-  private event = -1
-  private side = 1
-  private span = 0
-  private savedAt = 0
   private brakeTime = 0
   private cooldown = 0
   private noticeTime = 0
-  private last = -1
+
   private stage = 0
   private riderIndex = 0
   private streak = 0
@@ -78,22 +67,16 @@ export class Drive {
   distance = 0
   tips = 0
   saves = 0
-  crash: Hazard | undefined
-  constructor(private tone: (kind: 'brake' | 'save' | 'crash' | 'fare') => void) {
+  crash: Incident | undefined
+  constructor(private tone: (kind: 'brake' | 'save' | 'crash' | 'fare' | 'bell') => void) {
     this.scene.fog = this.fog
     const light = new DirectionalLight(0xffe3b2, 2.18)
     light.position.set(-6, 10, 5)
-    this.scene.add(
-      light,
-      new HemisphereLight(0xfffaff, 0xafbbe0, 2.06),
-      this.taxi,
-      this.oncoming,
-      ...this.roads,
-      ...this.actors,
-    )
+    this.scene.add(light, new HemisphereLight(0xfffaff, 0xafbbe0, 2.06), this.taxi, this.city, this.encounters)
     this.taxi.add(...this.lights)
-    this.world.append(this.sky, this.renderer.domElement)
-    this.sky.style.cssText = 'position:absolute;left:50%;top:0;translate:-50% 0;width:max(100%,150vh);height:100%'
+    this.world.append(...this.sky, this.renderer.domElement)
+    for (const canvas of this.sky)
+      canvas.style.cssText = 'position:absolute;top:0;width:max(100%,150vh);height:100%'
     this.renderer.domElement.style.position = 'relative'
     this.resize()
     window.addEventListener('resize', () => this.resize())
@@ -104,7 +87,7 @@ export class Drive {
     this.renderer.setPixelRatio(Math.min(1.7, devicePixelRatio, 1800 / Math.max(w, h)))
     this.renderer.setSize(w, h, false)
     this.camera.aspect = w / h
-    this.camera.fov = w < h ? 64 : 55
+    this.camera.fov = w < h ? 64 : 57
     this.camera.updateProjectionMatrix()
     this.rain.width = w
     this.rain.height = h
@@ -125,50 +108,48 @@ export class Drive {
       this.riderIndex =
         0
     this.crash = undefined
-    this.next = crossing
-    this.ahead = 105
-    this.reveal = 34
-    this.event = this.last = -1
-    this.brakeTime = this.cooldown = this.savedAt = 0
-    this.say(mic ? 'Shout at the red !' : 'Red ! → Space or tap', 2.3)
+    this.deck = nextDeck(this.fresh)
+    this.fresh = false
+    this.leg = new Leg(0, -grid, 0, this.deck.shift()!, 0)
+    this.progress = this.elapsed = this.heading = 0
+    this.answered = null
+    this.brakeTime = this.cooldown = 0
+    this.say(mic ? 'Shout to brake!' : 'Space or tap to brake', 1.45)
     this.draw()
   }
   private say(text: string, duration = 1.15) {
     this.notice.textContent = text
     this.noticeTime = duration
   }
+  get dangerActive() {
+    return !!this.leg.kind && this.progress >= this.leg.start && this.answered === null && !this.crash
+  }
   brake() {
     if (this.crash || this.cooldown > 0) return
     this.tone('brake')
-    if (this.event >= 0 && !this.savedAt) {
-      this.savedAt = this.next - this.distance
-      this.brakeTime = 1.48
-      this.cooldown = 1.66
-      this.saves++
-      this.streak++
-      const tip = Math.min(5, 1 + this.streak)
-      this.tips += tip
-      this.say('Safe! +$' + tip + ' tip')
-      this.tone('save')
-    } else {
+    if (!this.dangerActive) {
       this.streak = 0
-      this.brakeTime = 0.39
-      this.cooldown = 1.55
+      this.brakeTime = 0.36
+      this.cooldown = 1.13
       this.say('False alarm!', 0.72)
+      return
     }
-  }
-  private spawn() {
-    const pool = Math.min(hazards.length, 3 + Math.floor(this.distance / 60))
-    let i = 0
-    if (this.last !== -1) {
-      do {
-        i = Math.floor(Math.random() * pool)
-      } while (i === this.last)
-    }
-    this.event = this.last = i
-    this.side = this.saves === 0 || Math.random() < 0.5 ? 1 : -1
-    this.span = this.next - this.distance
-    this.noticeTime = 0
+    this.answered = this.progress
+    this.elapsed = 0
+    const kind = this.leg.kind
+    this.brakeTime = kind === 'corner' ? 0.69 : kind === 'pod' ? 0.8 : 1.55
+    this.cooldown = this.brakeTime + 0.15
+    this.saves++
+    this.streak++
+    const close = this.leg.deadline - this.progress < 8
+    const tip = Math.min(5, 1 + this.streak) + (close ? 2 : 0)
+    this.tips += tip
+    this.say(
+      (close ? 'Close call!' : kind === 'corner' ? 'Easy does it!' : kind === 'pod' ? 'Going around!' : 'Safe!') +
+        ' +$' +
+        tip,
+    )
+    this.tone('save')
   }
   tick(dt: number) {
     if (this.crash) return
@@ -176,128 +157,117 @@ export class Drive {
     this.noticeTime -= dt
     this.cooldown = Math.max(0, this.cooldown - dt)
     this.brakeTime = Math.max(0, this.brakeTime - dt)
-    const difficulty = clamp(this.distance / 1850)
-    const cruise = 12 + 9 * difficulty
-    const braking = this.brakeTime > 0
-    // A successful intervention stops short of the crossing, even for a last-second shout.
-    const decel = this.savedAt
-      ? Math.max(
-          13,
-          this.speed / Math.max(0.05, this.brakeTime - 0.47),
-          (this.speed * this.speed) / (2 * Math.max(0.1, this.next - this.distance - 3.1)),
-        )
-      : 17
-    this.speed = braking ? Math.max(0, this.speed - decel * dt) : Math.min(cruise, this.speed + dt * 13)
-    this.distance += this.speed * dt
-    const yielding =
-      this.event >= 0 &&
-      this.ahead - (this.next - this.distance) > 5 &&
-      this.ahead - (this.next - this.distance) < 9
-    this.ahead -= (this.speed + (yielding ? 0 : 10)) * dt
-    if (this.ahead < -14) this.ahead = 128 + Math.random() * 40
-    const gap = this.next - this.distance
-    const stage = Math.min(5, Math.floor(this.distance / 240))
-    if (stage !== this.stage) {
-      this.stage = stage
-      this.say(stages[stage] + ' ahead')
+    if (this.answered !== null) this.elapsed += dt
+    const difficulty = clamp(this.distance / 1800)
+    const { turn, kind, deadline, length } = this.leg
+    const cruising = 13 + 6 * difficulty
+    const speedLimit = turn === 1 ? 6.6 : 8
+    const gap = deadline - this.progress
+    const safeTurn = turn && (kind !== 'corner' || this.answered !== null)
+    let targetSpeed = safeTurn
+      ? Math.min(cruising, Math.sqrt(speedLimit ** 2 + 14 * Math.max(0, straight - this.progress)))
+      : cruising
+    if (safeTurn && kind === 'corner') targetSpeed = Math.min(targetSpeed, speedLimit + 1.5)
+    let decel = 16
+    if (this.brakeTime > 0) {
+      if (this.answered === null) targetSpeed = 0
+      else if (kind === 'corner') targetSpeed = speedLimit
+      else if (kind === 'pod') targetSpeed = gap < 7 ? 0 : 4
+      else targetSpeed = 0
+      if (this.answered !== null)
+        decel = Math.max(decel, (this.speed ** 2 - targetSpeed ** 2) / (2 * Math.max(0.1, gap - 0.4)))
     }
+    this.speed = Math.max(this.speed - dt * decel, Math.min(targetSpeed, this.speed + dt * 10))
+    const alreadyActive = this.dangerActive
+    this.distance += this.speed * dt
+    this.progress += this.speed * dt
+    if (this.dangerActive && !alreadyActive && kind === 'tram') this.tone('bell')
+    if (this.dangerActive && this.progress >= deadline) {
+      this.crash = kind!
+      this.speed = 0
+      this.tone('crash')
+      this.say(kind === 'corner' ? 'Missed the turn!' : kind === 'artist' ? 'Sensor stickered!' : 'Crunch!')
+    }
+    if (this.progress >= length) {
+      this.progress -= length
+      if (!this.deck.length) this.deck = nextDeck(false)
+      this.leg = this.leg.next(this.deck.shift()!, difficulty)
+      this.answered = null
+      this.elapsed = 0
+    }
+    const yaw = this.leg.point(this.progress).yaw
+    this.heading += (yaw - this.heading) * (1 - Math.exp(-dt * 5.2))
+    this.stage = Math.min(5, Math.floor(this.distance / 245))
     if (this.distance >= (this.riderIndex + 1) * 300) {
       this.tips += 10
       this.riderIndex++
       this.tone('fare')
-      this.say('Drop-off! +$10', 1.45)
-    }
-    if (this.event < 0 && gap <= this.reveal - 5 * difficulty) this.spawn()
-    if (this.event >= 0) {
-      if (!this.savedAt && gap <= 3) {
-        this.crash = hazards[this.event]!
-        this.speed = 0
-        this.tone('crash')
-        this.say('Crunch!')
-      } else if (this.savedAt && this.brakeTime <= 0) {
-        this.event = -1
-        this.savedAt = 0
-        this.next += crossing
-        // Some crossings stay clear. Later incidents give less advance warning.
-        if (this.saves > 2 && Math.random() < 0.16) this.next += crossing
-        this.reveal = 27 + Math.random() * 10
-        if (this.saves % 3 === 0) this.say(quips[Math.floor(Math.random() * quips.length)]!, 1.45)
-      }
+      this.say('Drop-off! +$10', 1.35)
     }
     this.draw()
   }
   private draw() {
     const z = this.distance,
-      y = height(z),
-      grade = slope(z),
-      wet = clamp((z - 460) / 670)
-    const fog = clamp((z - 150) / 1240)
-    this.fog.density = 0.007 + fog * 0.031
-    this.mist.style.opacity = String(fog * 0.83)
-    const start = Math.floor(z / blockSize) - 1
-    for (let i = start; i < start + count; i++) {
-      const tile = this.roads[(i + count) % count]!
-      const a = i * blockSize,
-        before = height(a - 6),
-        after = height(a + 6)
-      tile.matrixAutoUpdate = false
-      tile.matrix.set(
-        1,
-        0,
-        0,
-        0,
-        0,
-        1,
-        (before - after) / 12,
-        (after + before) / 2 - y,
-        0,
-        0,
-        1,
-        z - a,
-        0,
-        0,
-        0,
-        1,
-      )
-      tile.matrixWorldNeedsUpdate = true
-    }
+      s = this.progress,
+      leg = this.leg
+    const { turn, kind, deadline } = leg
+    const wet = clamp((z - 420) / 720)
+    const bank = kind === 'pod' ? smooth(s / 13) * smooth((leg.length - s) / 22) : 0
+    const fog = Math.max(0.56 * bank, clamp((z - 125) / 1320))
+    this.fog.density = 0.011 + fog * 0.022
+    this.mist.style.opacity = String(fog * 0.78)
+    const pass = kind === 'pod' && this.answered !== null ? smooth(this.elapsed / 1.12) * smooth((56 - s) / 12) : 0
+    const p = leg.point(s, -3.35 * pass)
+    const grade = (leg.point(s + 2).y - leg.point(s - 2).y) / 4
+    this.city.update(p.x, p.z)
+    this.city.signals(kind === 'tram' ? leg.heading + Math.PI / 2 : leg.heading)
+    this.encounters.draw(leg, s, this.time, this.answered, this.elapsed)
     const braking = this.brakeTime > 0 || !!this.crash
     this.lights.forEach((l) => (l.visible = braking))
-    this.taxi.position.set(lane, 0.015, 0)
-    this.taxi.rotation.x = grade - (braking ? 0.042 : 0)
-    this.taxi.rotation.z = this.crash ? 0.09 : 0
+    this.taxi.position.set(p.x, p.y + 0.02, p.z)
+    const drift =
+      kind === 'pod' && this.answered !== null
+        ? -0.35 * Math.sin(Math.PI * clamp(this.elapsed / 1.12)) + 0.33 * Math.sin(Math.PI * clamp((s - 44) / 12))
+        : 0
+    this.taxi.rotation.set(
+      Math.atan(grade) - (braking ? 0.04 : 0),
+      -p.yaw - drift,
+      this.crash ? 0.09 : (p.yaw - this.heading) * 0.16,
+      'YXZ',
+    )
     const camera = this.camera
-    this.oncoming.position.set(-2.2, height(z + this.ahead) - y, -this.ahead)
-    this.oncoming.rotation.set(slope(z + this.ahead), Math.PI, 0)
-    const portrait = camera.aspect < 0.82
-    const back = portrait ? 8.05 : 8.55
-    camera.position.set(lane, 4.25 - back * grade + (braking ? 0.12 : 0), back)
-    camera.rotation.x = Math.atan(grade) - 0.197
+    const back = camera.aspect < 0.82 ? 8.05 : 8.55
+    const backGrade = (p.y - leg.point(s - 6).y) / 6
+    camera.position.set(
+      p.x - Math.sin(this.heading) * back,
+      p.y + 4.21 - backGrade * back + (braking ? 0.12 : 0),
+      p.z + Math.cos(this.heading) * back,
+    )
+    camera.rotation.set(Math.atan(backGrade) - 0.206, -this.heading, 0, 'YXZ')
     camera.updateMatrixWorld()
-    this.danger.hidden = this.event < 0 || !!this.savedAt || !!this.crash
-    this.actors.forEach((unit, index) => {
-      unit.visible = index === this.event
-      if (!unit.visible) return
-      const gap = this.next - z
-      const startX = this.side === 1 ? 7.65 : -7.65
-      const arrival = clamp((this.span - (this.savedAt || gap)) / (this.span - 3))
-      const here = startX + (lane - startX) * arrival
-      const x = this.savedAt ? here + (-this.side * 9.5 - here) * (1 - this.brakeTime / 1.48) : here
-      unit.position.set(x, height(this.next) - y, -gap)
-      unit.rotation.y = this.side === 1 ? Math.PI : 0
-      unit.children.forEach((part, i) => {
-        if (i > 0) part.rotation.z = Math.sin(this.time * 13) * 0.49 * ([1, 4].includes(i) ? 1 : -1)
-      })
-      if (!this.savedAt && !this.crash) {
-        this.target.copy(unit.position)
-        this.target.y += index < 2 ? 1.55 : 2.28
-        this.target.project(camera)
-
-        this.danger.style.left =
-          Math.max(24, Math.min(innerWidth - 24, ((this.target.x + 1) * innerWidth) / 2)) + 'px'
-        this.danger.style.top = Math.min(innerHeight * 0.48, ((1 - this.target.y) * innerHeight) / 2) + 'px'
-      }
+    this.city.updateMatrixWorld()
+    this.city.cull(camera.position, this.heading)
+    const direction = this.heading / (Math.PI / 2)
+    this.sky.forEach((canvas, i) => {
+      const offset = i - direction - 4 * Math.round((i - direction) / 4)
+      canvas.style.left = 'calc(50% + ' + offset + ' * max(100%,150vh))'
+      canvas.style.translate = '-50% 0'
+      canvas.style.display = Math.abs(offset) < 1.02 ? 'block' : 'none'
     })
+    this.danger.hidden = this.alert.hidden = !this.dangerActive
+    if (this.dangerActive && kind) {
+      this.target.copy(this.encounters.target).project(camera)
+      this.danger.style.left =
+        Math.max(24, Math.min(innerWidth - 24, ((this.target.x + 1) * innerWidth) / 2)) + 'px'
+      this.danger.style.top =
+        Math.max(innerHeight * 0.32, Math.min(innerHeight * 0.48, ((1 - this.target.y) * innerHeight) / 2)) + 'px'
+      if (this.alert.textContent !== incidents[kind][0]) this.alert.textContent = incidents[kind][0]
+      this.alert.style.setProperty('--time', 100 * clamp((deadline - s) / (deadline - leg.start)) + '%')
+    }
+    this.world.classList.toggle('stickered', this.crash === 'artist')
+    this.guide.hidden = !turn
+    this.guide.textContent =
+      (turn === -1 ? '↰ Left' : '↱ Right') + (s < straight ? ' · ' + Math.ceil(straight - s) + ' m' : '')
     this.renderer.render(this.scene, camera)
     const c = this.rain.getContext('2d')!
     c.clearRect(0, 0, innerWidth, innerHeight)
@@ -313,9 +283,9 @@ export class Drive {
       }
       c.stroke()
     }
-    this.notice.hidden = this.noticeTime <= 0
+    this.notice.hidden = this.noticeTime <= 0 || this.dangerActive
     this.distanceText.textContent = Math.floor(z).toLocaleString('en-US') + ' m'
-    this.weatherText.textContent = stages[this.stage]!
+    this.weatherText.textContent = bank > 0.3 && this.stage < 3 ? 'Fog bank' : stages[this.stage]!
     this.fareText.textContent = '$' + this.tips
     this.rider.textContent = '→ ' + fares[this.riderIndex % fares.length]
     this.speedText.textContent = Math.round(this.speed * 2.237) + ' mph'

@@ -14,7 +14,7 @@ export class Sound {
     this.context ??= new AudioContext()
     void this.context.resume()
   }
-  play(kind: 'brake' | 'save' | 'crash' | 'fare') {
+  play(kind: 'brake' | 'save' | 'crash' | 'fare' | 'bell') {
     const ctx = this.context
     if (!ctx || this.muted) return
     const note = (from: number, to: number, delay: number, len: number, volume: number) => {
@@ -30,6 +30,12 @@ export class Sound {
       oscillator.connect(gain).connect(ctx.destination)
       oscillator.start(start)
       oscillator.stop(start + len)
+    }
+    if (kind === 'bell') {
+      for (const delay of [0, 0.28]) {
+        note(880, 870, delay, 0.65, 0.085)
+        note(1754, 1740, delay, 0.41, 0.035)
+      }
     }
     if (kind === 'brake') note(340, 69, 0, 0.32, 0.16)
     if (kind === 'crash') {

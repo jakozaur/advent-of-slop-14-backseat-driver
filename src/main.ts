@@ -1,5 +1,6 @@
 import './style.css'
 import { Sound } from './audio'
+import { incidents } from './route'
 import type { Drive } from './drive'
 
 const el = (id: string) => document.getElementById(id)!
@@ -42,8 +43,8 @@ function home() {
 el('help').onclick = () =>
   show(
     'How to play',
-    '<p>Your San Francisco robotaxi drives itself. It has a blind spot for just about everything.</p>' +
-      '<p><b>Shout when you see a red !</b> Any loud sound works. You can also press <b>Space</b> or tap the brake button.</p>' +
+    '<p>The taxi steers itself. Green signs show the route. Save your voice for red warnings, even between intersections.</p>' +
+      '<p><b>Shout when you see a red !</b> Any loud sound works. Brake before the bar runs out. You can also press <b>Space</b> or tap the brake button.</p>' +
       '<p>False alarms slow you down and reset your tip streak. Earn $10 per drop-off and keep going as the weather gets worse. One crash ends the ride.</p>' +
       '<small>Mic volume is measured on this device. No recordings or speech recognition.</small>',
     ['Got it', home],
@@ -127,26 +128,18 @@ function finish() {
   } catch {
     /* Private browsing may disable storage. */
   }
-  const excuses = {
-    Dog: '“I thought the corgi was a speed bump.”',
-    Cat: '“That cat had the right of way. All nine times.”',
-    Pedestrian: '“Updating my definition of sidewalk.”',
-    Waymo: '“We both said you go first.”',
-    Zoox: '“I couldn’t tell which end was the front.”',
-    Cyclist: '“Recalculating the bike lane.”',
-    'Wheelie bin': '“Trash day was yesterday!”',
-  }
   show(
     'Ride over',
     '<p>' +
-      excuses[ride.crash!] +
+      incidents[ride.crash!][1] +
       '</p><p><b>' +
       distance +
       ' m &nbsp; · &nbsp; $' +
       ride.tips +
       ' earned</b><br>' +
       ride.saves +
-      ' saved crossings &nbsp; · &nbsp; Best ' +
+      (ride.saves === 1 ? ' save' : ' saves') +
+      ' &nbsp; · &nbsp; Best ' +
       best +
       ' m</p>',
     ['Ride again', () => start(withMic)],
