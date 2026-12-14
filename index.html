@@ -2,21 +2,81 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>My Advent of AI Slop entry</title>
-    <meta name="description" content="Made for Advent of AI Slop, December 2026." />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Backseat Driver | Advent of AI Slop, Day 14</title>
+    <meta
+      name="description"
+      content="Shout to brake a runaway San Francisco robotaxi. Dodge corgis, pedestrians and rival robotaxis as the fog rolls in."
+    />
     <meta property="og:type" content="website" />
-    <meta property="og:title" content="My Advent of AI Slop entry" />
-    <meta property="og:description" content="Made for Advent of AI Slop, December 2026." />
+    <meta property="og:title" content="Backseat Driver" />
+    <meta
+      property="og:description"
+      content="The taxi drives. You yell. How far can you make it down the hills of San Francisco?"
+    />
     <meta property="og:url" content="%VITE_SITE_URL%/" />
     <meta property="og:image" content="%VITE_SITE_URL%/preview.png" />
     <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="./taxi.svg" />
+    <link rel="preload" as="image" href="./src/cover.webp" />
     <script type="module" src="./src/badge.ts"></script>
     <script type="module" src="./src/main.ts"></script>
   </head>
   <body>
-    <!-- day: the day of December this was made for, 1 to 24. name: the title of that day. -->
-    <advent-badge day="1" name="Living fishtank"></advent-badge>
-    <main id="app"></main>
+    <advent-badge day="14" name="Backseat driver"></advent-badge>
+    <main>
+      <section id="home">
+        <div class="cover"></div>
+        <div class="menu">
+          <h1>
+            <span>Backseat</span><span>Driver<i></i></span>
+          </h1>
+          <p>The taxi drives. You yell.</p>
+          <button class="primary" id="start">
+            <svg viewBox="0 0 24 24">
+              <rect x="9" y="2" width="6" height="13" rx="3" />
+              <path d="M5 10a7 7 0 0 0 14 0M12 17v5m-4 0h8" /></svg
+            >Play with mic
+          </button>
+          <button class="secondary" id="quiet">
+            <svg viewBox="0 0 24 24">
+              <rect x="1" y="5" width="22" height="14" rx="2" />
+              <path
+                d="M5 9h.1m3.45 0h.1m3.45 0h.1m3.45 0h.1m3.45 0h.1M5 12h.1m3.45 0h.1m3.45 0h.1m3.45 0h.1m3.45 0h.1M8 15.5h8"
+              /></svg
+            >Play without mic
+          </button>
+        </div>
+        <button id="help"><b>?</b> How to play</button>
+      </section>
+      <section id="game" hidden aria-label="Robotaxi ride">
+        <div id="world"></div>
+        <div id="mist"></div>
+        <canvas id="rain"></canvas>
+        <div id="hud">
+          <div class="stats"><strong id="distance"></strong><small id="weather"></small></div>
+          <div class="stats right"><strong id="fare"></strong><small id="rider"></small></div>
+        </div>
+        <div id="notice" role="status"></div>
+        <div id="danger" hidden>!</div>
+        <div id="speed"></div>
+        <button id="brake"><span id="action"></span><span id="meter"></span></button>
+        <button class="circle" id="pause" aria-label="Pause">
+          <svg viewBox="0 0 24 24"><path d="M8 5v14m8-14v14" stroke-width="5" /></svg>
+        </button>
+      </section>
+      <button class="circle" id="sound" aria-label="Mute sounds">
+        <svg viewBox="0 0 24 24">
+          <path d="M11 4 5 9H2v6h3l6 5z" />
+          <path class="on" d="M15 8q4 4 0 8m3-11q7 7 0 14" />
+          <path class="off" d="m16 9 6 6m0-6-6 6" />
+        </svg>
+      </button>
+      <dialog id="panel" aria-labelledby="heading">
+        <h2 id="heading"></h2>
+        <div id="copy"></div>
+        <div id="options"></div>
+      </dialog>
+    </main>
   </body>
 </html>
