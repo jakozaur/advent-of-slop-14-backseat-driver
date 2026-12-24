@@ -33,6 +33,7 @@ export type Incident = keyof typeof incidents
 export type Turn = -1 | 0 | 1
 type Stop = [Incident | null, Turn]
 const opening: Stop[] = [
+  [null, 0],
   ['corner', -1],
   ['bin', 0],
   [null, 1],
